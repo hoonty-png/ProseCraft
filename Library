@@ -1,0 +1,689 @@
+const PV_CONFIG_KEY = "prosecraft_config_settings";
+const PV_CAST_KEY = "prosecraft_voice_cast";
+
+const DEFAULT_PV_CONFIG = `=== PROSECRAFT MASTER ===
+ProseCraft: ON
+
+=== GLOBAL PROSE & RHYTHM ===
+Prose Style: OFF
+Sentence Rhythm: OFF
+Diction: OFF
+Auto-Mood: OFF
+
+=== DIALOGUE BEHAVIOR ===
+Terse Speech: OFF
+Subtext: OFF
+Blunt: OFF
+Cryptic: OFF
+Witty: OFF
+Interruptions: OFF
+
+=== REGISTER & POLISH GUARDS ===
+Register: OFF
+Register Scope: Dialogue
+Dialogue Balance: OFF
+Show Don't Tell: OFF
+No Modernisms: OFF
+POV Lock: OFF
+Tense Lock: OFF
+
+=== NPC VOICE CAST ===
+NPC Voice Cast: OFF
+Max Active Cast: 2
+Recent Turns: 3`;
+
+const PV_CONFIG_GUIDE = `=== COMMANDS (Type in Play Bar) ===
+• /prose status — Pops up active style, mood, register, and cast without spending a turn.
+• /prose on | off — Instant master pause/resume (0 tokens when OFF).
+• /mood auto | action | banter | tense | quiet | horror | off — Switches or locks scene mood.
+• /style <preset> | custom | off — Sets Prose Style (Noir, Minimalist, Lyrical, Historical, Horror, Modern, Clinical, Cozy).
+• /register formal | casual | off — Sets contraction enforcement.
+(Tip: Commands work alone or right before an action, e.g. "/mood tense I shut the door.")
+
+=== GLOBAL PROSE & RHYTHM ===
+• Prose Style (OFF / Preset / Custom):
+  - Named Presets (~12 tokens): Noir, Minimalist, Lyrical, Historical, Horror, Modern, Clinical, Cozy.
+  - Set to "Custom" (or leave OFF) to mix-and-match Sentence Rhythm & Diction below.
+• Sentence Rhythm (OFF / Clipped / Sparse / Flowing / Heavy / Rapid):
+  - Clipped: Short punchy sentences, sharp fragments.
+  - Sparse: Stripped-down minimalism, few modifiers.
+  - Flowing: Longer rhythmic clauses, smooth transitions.
+  - Heavy: Deliberate weight, formal periods, solemn pauses.
+  - Rapid: Fast cuts, kinetic beats, high momentum.
+• Diction (OFF, or up to 2 comma-separated): Stark, Poetic, Gritty, Archaic, Clinical, Casual.
+• Auto-Mood (OFF / Auto / Action / Banter / Tense / Quiet / Horror):
+  - Auto: Reads recent turns (with a 2-turn hold to prevent whiplash) and shifts pacing automatically.
+  - Named mood: Locks that mood until changed.
+
+=== DIALOGUE BEHAVIOR (Stackable ON/OFF) ===
+• Terse Speech: Keeps NPC dialogue brief (1–2 clipped sentences); lets silence carry weight.
+• Subtext: Veiled answers and unspoken intent; characters avoid stating feelings directly.
+• Blunt: Direct, unvarnished speech with zero softening.
+• Cryptic: Deflection, riddles, answering questions with questions.
+• Witty: Dry sarcasm, banter, sharp comebacks.
+• Interruptions: Cut-offs, unfinished thoughts, mid-sentence breaks.
+
+=== REGISTER & POLISH GUARDS (0 Tokens When Clean) ===
+• Register (OFF / Formal / Casual):
+  - Formal: Expands contractions (don't -> do not) in Output without breaking possessives or 'tis/o'clock.
+  - Casual: Contracts stiff dialogue (do not -> don't, I am -> I'm) while preserving emphatic endings ("Yes, I am.").
+• Register Scope (Dialogue / All): Applies Register only inside quotes ("Dialogue") or everywhere ("All").
+• Dialogue Balance (OFF / Balanced / Dialogue-Heavy / Narration-Heavy / Terse NPCs):
+  - Measures actual quote ratio / monologue length over 2 turns; nudges only if the AI drifts.
+• Show Don't Tell (ON/OFF): Watches narration for emotion-labeling crutches ("a wave of dread", "looked conflicted"); nudges 1 turn on slip.
+• No Modernisms (ON/OFF): Flags modern slang/buzzwords inside quotes (okay, yeah, gonna, weird, boundaries, toxic); nudges 1 turn on slip.
+• POV Lock (OFF / 1st / 2nd / 3rd): Watches narration outside quotes for pronoun drift; escalates STRICT for 2 turns on slip.
+• Tense Lock (OFF / Past / Present): Watches narration outside quotes for tense flips; escalates STRICT for 2 turns on slip.
+
+=== NPC VOICE CAST (0 Tokens When OFF or Idle) ===
+• NPC Voice Cast (ON/OFF): Turn ON to auto-create the 🗣️ Voice Cast card.
+• Max Active Cast (Number): Max NPC voice rules injected per turn (keeps 4k context clean).
+• Recent Turns (Number): How many turns back to check if an NPC is in the scene.`;
+
+const DEFAULT_PV_CAST = `=== VOICE CAST ===
+(Examples:
+Elena (Captain) | Formal, Blunt, Terse | FORBID: sorry, okay
+Jax | Casual, Witty, Interruptions
+Ilan | IF: Hostility >= 70 | Heavy, Cryptic, Terse | FORBID: sorry)`;
+
+const PV_CAST_GUIDE = `=== HOW TO WRITE VOICE CAST LINES (0 TOKENS WHEN IDLE) ===
+• Format (under === VOICE CAST === in Entry):
+  Name (Alias1, Alias2) | [IF: Stat >= 50 |] Style/Cadence Tags | [FORBID: word1, word2]
+
+• Keep it quote-free! Describing cadence (e.g. "Blunt imperatives, clipped sentences") avoids the AI repeating catchphrases verbatim.
+• Only Name + Tags are required:
+  - Simple: Elena | Blunt, Terse
+  - Aliases + Bans: Elena (Captain) | Formal, Blunt, Terse | FORBID: sorry, okay
+• Register Overrides: Include "Formal" or "Casual" in an NPC's tags to override the global Register inside paragraphs where that character appears.
+• Bond-Aware Stages (Optional — works automatically if Time & Bond is installed):
+  - Add "IF: Stat >= 70" (or <, <=, >, =) using Hostility, Grudge, Tension, Trust, Respect, Familiarity, Yearning, Affection, Devotion, or Backbone.
+  - Only the matching stage injects when that NPC is in Recent Turns!`;
+
+const PV_PRESETS = {
+  noir: "Gritty Noir: clipped sentences, stark concrete imagery, cynical subtext",
+  minimalist: "Minimalist: sparse stripped-down prose, lean verbs, zero fluff",
+  lyrical: "Lyrical: flowing rhythmic clauses, vivid sensory metaphor, evocative cadence",
+  historical: "Historical: dignified formal prose, period-accurate phrasing, zero modern idioms",
+  horror: "Horror: creeping dread, sensory isolation, eerie stillness, never over-explain threats",
+  modern: "Contemporary: crisp natural pacing, grounded everyday dialogue, sharp beats",
+  clinical: "Clinical: precise detached phrasing, analytical detail, cool restraint",
+  cozy: "Cozy: warm unhurried pacing, gentle domestic detail, conversational ease"
+};
+
+const PV_RHYTHMS = {
+  clipped: "clipped punchy sentences and sharp fragments",
+  sparse: "sparse unadorned minimalism",
+  flowing: "flowing rhythmic clauses",
+  heavy: "heavy measured periods and solemn pauses",
+  rapid: "rapid kinetic cuts and brisk pacing"
+};
+
+const PV_DICTIONS = {
+  stark: "stark concrete nouns and lean verbs",
+  poetic: "poetic metaphor and sensory resonance",
+  gritty: "gritty unvarnished realism",
+  archaic: "elevated archaic phrasing with zero modern slang",
+  clinical: "precise clinical detachment",
+  casual: "relaxed conversational diction"
+};
+
+const PV_MOODS = {
+  action: "Action: short punchy beats, kinetic verbs, zero inner monologue",
+  banter: "Banter: snappy back-and-forth, dry wit, quick interruptions",
+  tense: "Tense: taut subtext, razor pauses, guarded replies",
+  quiet: "Quiet: unhurried stillness, small physical details, soft restraint",
+  horror: "Dread: eerie quiet, unsettling sensory anomalies, unanswered threat"
+};
+
+const ProseCraft = {
+  escapeRx(str) {
+    return String(str || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  },
+
+  matchCase(orig, rep) {
+    if (!orig) return rep;
+    if (orig === orig.toUpperCase() && orig.length > 1) return rep.toUpperCase();
+    if (orig[0] === orig[0].toUpperCase()) return rep[0].toUpperCase() + rep.slice(1);
+    return rep;
+  },
+
+  stripInvisible(str) {
+    return String(str || "").replace(/[\u200B-\u200D\uFEFF]/g, "");
+  },
+
+  stripQuotes(str) {
+    return this.stripInvisible(str).replace(/["“][^"”\n]*["”]/g, " ");
+  },
+
+  getOrCreateConfig() {
+    if (!Array.isArray(storyCards)) return null;
+    let cfg = storyCards.find(c => c && c.keys === PV_CONFIG_KEY);
+    if (!cfg && typeof addStoryCard === "function") {
+      addStoryCard(PV_CONFIG_KEY, DEFAULT_PV_CONFIG, "Config");
+      cfg = storyCards.find(c => c && c.keys === PV_CONFIG_KEY);
+      if (cfg) cfg.title = "🎭 ProseCraft Config";
+    }
+    if (cfg && (!cfg.description || !cfg.description.includes("PROSECRAFT"))) {
+      cfg.description = PV_CONFIG_GUIDE;
+    }
+    return cfg || null;
+  },
+
+  getOrCreateCast(createIfMissing) {
+    if (!Array.isArray(storyCards)) return null;
+    let cast = storyCards.find(c => c && c.keys === PV_CAST_KEY);
+    if (!cast && createIfMissing && typeof addStoryCard === "function") {
+      addStoryCard(PV_CAST_KEY, DEFAULT_PV_CAST, "Voice");
+      cast = storyCards.find(c => c && c.keys === PV_CAST_KEY);
+      if (cast) cast.title = "🗣️ Voice Cast";
+    }
+    if (cast && !cast.description) cast.description = PV_CAST_GUIDE;
+    return cast || null;
+  },
+
+  setConfigField(cfgCard, key, val) {
+    if (!cfgCard || typeof cfgCard.entry !== "string") return;
+    const rx = new RegExp(`^(${this.escapeRx(key)}\\s*:\\s*)[^\\n]*`, "im");
+    if (rx.test(cfgCard.entry)) {
+      cfgCard.entry = cfgCard.entry.replace(rx, `$1${val}`);
+    }
+  },
+
+  parseConfig(cfgCard) {
+    const entry = (cfgCard && typeof cfgCard.entry === "string") ? cfgCard.entry : DEFAULT_PV_CONFIG;
+    const getVal = (key, def) => {
+      const m = entry.match(new RegExp(`^${this.escapeRx(key)}\\s*:\\s*([^\\n]*)`, "im"));
+      return m ? m[1].trim() : def;
+    };
+    const isOn = (key, def) => /^(on|yes|true)$/i.test(getVal(key, def));
+
+    const styleRaw = getVal("Prose Style", "OFF").toLowerCase();
+    const rhythmRaw = getVal("Sentence Rhythm", "OFF").toLowerCase();
+    const dictions = getVal("Diction", "OFF")
+      .split(",").map(s => s.trim().toLowerCase())
+      .filter(s => s && PV_DICTIONS[s]).slice(0, 2);
+
+    const moodRaw = getVal("Auto-Mood", "OFF").toLowerCase();
+    const regRaw = getVal("Register", "OFF").toLowerCase();
+    const register = regRaw.startsWith("f") ? "formal" : (regRaw.startsWith("c") ? "casual" : "off");
+    const scopeRaw = getVal("Register Scope", "Dialogue").toLowerCase();
+    const registerScope = (scopeRaw.includes("all") || scopeRaw.includes("both")) ? "all" : "dialogue";
+
+    const balRaw = getVal("Dialogue Balance", "OFF").toLowerCase();
+    let balance = "off";
+    if (balRaw.includes("terse")) balance = "terse";
+    else if (balRaw.includes("dialogue")) balance = "dialogue";
+    else if (balRaw.includes("narration")) balance = "narration";
+    else if (balRaw.includes("balanc")) balance = "balanced";
+
+    const povRaw = getVal("POV Lock", "OFF").toLowerCase();
+    let pov = "off";
+    if (povRaw.startsWith("1") || povRaw.includes("first")) pov = "1st";
+    else if (povRaw.startsWith("2") || povRaw.includes("second")) pov = "2nd";
+    else if (povRaw.startsWith("3") || povRaw.includes("third")) pov = "3rd";
+
+    const tenseRaw = getVal("Tense Lock", "OFF").toLowerCase();
+    const tense = tenseRaw.startsWith("pa") ? "past" : (tenseRaw.startsWith("pr") ? "present" : "off");
+
+    return {
+      enabled: isOn("ProseCraft", "ON"),
+      proseStyle: (styleRaw === "custom" || PV_PRESETS[styleRaw]) ? styleRaw : "off",
+      rhythm: PV_RHYTHMS[rhythmRaw] ? rhythmRaw : "off",
+      dictions,
+      autoMood: (moodRaw === "auto" || PV_MOODS[moodRaw]) ? moodRaw : "off",
+      terseSpeech: isOn("Terse Speech", "OFF"),
+      subtext: isOn("Subtext", "OFF"),
+      blunt: isOn("Blunt", "OFF"),
+      cryptic: isOn("Cryptic", "OFF"),
+      witty: isOn("Witty", "OFF"),
+      interruptions: isOn("Interruptions", "OFF"),
+      register,
+      registerScope,
+      balance,
+      showDontTell: isOn("Show Don't Tell", "OFF"),
+      noModernisms: isOn("No Modernisms", "OFF"),
+      pov,
+      tense,
+      npcCast: isOn("NPC Voice Cast", "OFF"),
+      maxCast: Math.max(1, parseInt(getVal("Max Active Cast", "2"), 10) || 2),
+      recentTurns: Math.max(1, parseInt(getVal("Recent Turns", "3"), 10) || 3)
+    };
+  },
+
+  // --- OPTIONAL TIME & BOND INTEGRATION ---
+  readBondStat(charName, aliases, statName) {
+    if (!Array.isArray(storyCards)) return null;
+    const toSlug = (n) => n.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+    const candidates = [charName, ...aliases].map(n => "bond_card_" + toSlug(n));
+    const card = storyCards.find(c => c && c.type === "Bond" && candidates.includes(c.keys));
+    if (!card || typeof card.entry !== "string") return null;
+    const m = card.entry.match(new RegExp(`^${this.escapeRx(statName)}\\s*:\\s*(\\d+)`, "im"));
+    return m ? parseInt(m[1], 10) : null;
+  },
+
+  checkCondition(condStr, charName, aliases) {
+    const m = condStr.match(/^([a-z]+)\s*(>=|<=|>|<|=)\s*(\d+)$/i);
+    if (!m) return true;
+    const val = this.readBondStat(charName, aliases, m[1]);
+    if (val === null) return false;
+    const target = parseInt(m[3], 10);
+    if (m[2] === ">=") return val >= target;
+    if (m[2] === "<=") return val <= target;
+    if (m[2] === ">") return val > target;
+    if (m[2] === "<") return val < target;
+    return val === target;
+  },
+
+  parseCast(castCard, recentJoined) {
+    if (!castCard || typeof castCard.entry !== "string") return [];
+    const results = [];
+    const seen = new Set();
+
+    for (const rawLine of castCard.entry.split("\n")) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith("===") || line.startsWith("(") || /^(?:Elena|Jax|Ilan)\b.*(?:FORBID|Interruptions|Cryptic)/i.test(line)) continue;
+      const parts = line.split("|").map(s => s.trim()).filter(Boolean);
+      if (parts.length < 2) continue;
+
+      const nameRaw = parts.shift();
+      const nickM = nameRaw.match(/^([^(]+)\(([^)]*)\)/);
+      const name = (nickM ? nickM[1] : nameRaw).trim();
+      const aliases = nickM && nickM[2]
+        ? nickM[2].split(",").map(s => s.trim()).filter(Boolean)
+        : [];
+      const allNames = [name, ...aliases];
+
+      const inScene = allNames.some(n => n.includes(" ")
+        ? recentJoined.includes(n.toLowerCase())
+        : new RegExp(`\\b${this.escapeRx(n)}\\b`, "i").test(recentJoined));
+      if (!inScene) continue;
+
+      let cond = "";
+      let forbid = [];
+      const tags = [];
+
+      for (const p of parts) {
+        if (/^IF\s*:/i.test(p)) {
+          cond = p.replace(/^IF\s*:/i, "").trim();
+        } else if (/^FORBID\s*:/i.test(p)) {
+          forbid = p.replace(/^FORBID\s*:/i, "").split(",").map(w => w.trim().toLowerCase()).filter(Boolean);
+        } else {
+          tags.push(p);
+        }
+      }
+
+      if (cond && !this.checkCondition(cond, name, aliases)) continue;
+
+      const lowerTags = tags.join(", ").toLowerCase();
+      let regOverride = null;
+      if (/\bformal\b/.test(lowerTags)) regOverride = "formal";
+      else if (/\bcasual\b/.test(lowerTags)) regOverride = "casual";
+
+      if (seen.has(name.toLowerCase())) continue;
+      seen.add(name.toLowerCase());
+      results.push({ name, allNames, tags: tags.join(", "), forbid, regOverride });
+    }
+    return results;
+  },
+
+  // --- AUTO-MOOD HEURISTIC ---
+  detectMood(recentText) {
+    const t = this.stripInvisible(recentText).toLowerCase();
+    const scores = {
+      action: (t.match(/\b(sword|blade|strike|struck|slash|blood|sprint|dodg|lunged|punch|shot|gun|attack|chase|crash|shatter)\b/g) || []).length,
+      horror: (t.match(/\b(dread|hollow|corpse|rot|whispered|shadow|abyss|unnatural|crawled|chilled|scream|phantom|bloodless|monstrous)\b/g) || []).length,
+      banter: (t.match(/\b(laugh|laughed|chuckle|grin|grinned|smirk|tease|teased|joke|wink|snorted|playful|mocked|amused)\b/g) || []).length,
+      tense: (t.match(/\b(glare|glared|stared|silence|throat|jaw|clenched|trembled|warning|threat|knuckles|blade|pulse|guarded|betray)\b/g) || []).length,
+      quiet: (t.match(/\b(still|quiet|softly|warm|gentle|sleep|slumber|rain|tea|hearth|candle|breathed|rested|peace|calm)\b/g) || []).length
+    };
+    let best = "none", top = 0;
+    for (const [k, v] of Object.entries(scores)) {
+      if (v > top) { top = v; best = k; }
+    }
+    return top >= 2 ? best : "none";
+  },
+
+  // --- BIDIRECTIONAL CONTRACTION ENGINE ---
+  expandContractions(str) {
+    let out = str;
+    const map = {
+      "can['’]t": "cannot", "won['’]t": "will not", "shan['’]t": "shall not",
+      "don['’]t": "do not", "doesn['’]t": "does not", "didn['’]t": "did not",
+      "isn['’]t": "is not", "aren['’]t": "are not", "wasn['’]t": "was not",
+      "weren['’]t": "were not", "haven['’]t": "have not", "hasn['’]t": "has not",
+      "hadn['’]t": "had not", "couldn['’]t": "could not", "wouldn['’]t": "would not",
+      "shouldn['’]t": "should not", "mustn['’]t": "must not", "needn['’]t": "need not",
+      "mightn['’]t": "might not", "daren['’]t": "dare not", "ain['’]t": "am not",
+      "let['’]s": "let us", "i['’]m": "I am"
+    };
+    for (const [rxStr, rep] of Object.entries(map)) {
+      out = out.replace(new RegExp(`\\b${rxStr}\\b`, "gi"), m =>
+        rxStr.startsWith("i") ? rep : this.matchCase(m, rep)
+      );
+    }
+    out = out
+      .replace(/\b(you|we|they)['’]re\b/gi, (_, p) => `${p} are`)
+      .replace(/\b(I|you|we|they|could|would|should|might|must)['’]ve\b/gi, (_, p) => `${p} have`)
+      .replace(/\b(I|you|he|she|it|we|they|that|there|who|what)['’]ll\b/gi, (_, p) => `${p} will`)
+      .replace(/\b(I|you|he|she|it|we|they|that|there|who)['’]d\b/gi, (_, p) => `${p} would`)
+      .replace(/\b(he|she|it|that|there|here|what|who|where|when|why|how)['’]s\b/gi, (_, p) => `${p} is`);
+    return out;
+  },
+
+  contractText(str) {
+    let out = str;
+    const negs = [
+      ["cannot", "can't"], ["can not", "can't"], ["will not", "won't"],
+      ["do not", "don't"], ["does not", "doesn't"], ["did not", "didn't"],
+      ["is not", "isn't"], ["are not", "aren't"], ["was not", "wasn't"],
+      ["were not", "weren't"], ["have not", "haven't"], ["has not", "hasn't"],
+      ["had not", "hadn't"], ["could not", "couldn't"], ["would not", "wouldn't"],
+      ["should not", "shouldn't"], ["must not", "mustn't"]
+    ];
+    for (const [full, short] of negs) {
+      out = out.replace(new RegExp(`\\b${full}\\b`, "gi"), m => this.matchCase(m, short));
+    }
+    // Grammar-safe: only contract am/are/is/will/have/would when followed by another word
+    out = out
+      .replace(/\bI am(?=\s+[a-z0-9'’])/gi, "I'm")
+      .replace(/\b(you|we|they) are(?=\s+[a-z0-9'’])/gi, (_, p) => `${p}'re`)
+      .replace(/\b(he|she|it|that|there|what|who) is(?=\s+[a-z0-9'’])/gi, (_, p) => `${p}'s`)
+      .replace(/\b(I|you|we|they) have(?=\s+[a-z0-9'’])/gi, (_, p) => `${p}'ve`)
+      .replace(/\b(I|you|he|she|it|we|they) will(?=\s+[a-z0-9'’])/gi, (_, p) => `${p}'ll`)
+      .replace(/\b(I|you|he|she|it|we|they) would(?=\s+[a-z0-9'’])/gi, (_, p) => `${p}'d`);
+    return out;
+  },
+
+  applyRegister(str, globalReg, scope, castOverrides) {
+    if (globalReg === "off" && (!castOverrides || !castOverrides.length)) return str;
+    const applyFn = (chunk, mode) => mode === "formal" ? this.expandContractions(chunk) : (mode === "casual" ? this.contractText(chunk) : chunk);
+
+    const paragraphs = str.split("\n");
+    return paragraphs.map(p => {
+      let mode = globalReg;
+      if (castOverrides && castOverrides.length) {
+        for (const c of castOverrides) {
+          if (c.regOverride && c.allNames.some(n => new RegExp(`\\b${this.escapeRx(n)}\\b`, "i").test(p))) {
+            mode = c.regOverride;
+            break;
+          }
+        }
+      }
+      if (mode === "off") return p;
+      if (scope === "dialogue") {
+        return p.replace(/(["“])([^"”\n]+)(["”])/g, (_, o, inner, c) => o + applyFn(inner, mode) + c);
+      }
+      return applyFn(p, mode);
+    }).join("\n");
+  },
+
+  // --- HOOKS ---
+  onInput(text) {
+    if (typeof text !== "string") text = "";
+    const cfgCard = this.getOrCreateConfig();
+    if (!cfgCard) return { text };
+    const cfg = this.parseConfig(cfgCard);
+    this.getOrCreateCast(cfg.npcCast);
+
+    let prefix = "", suffix = "", clean = text;
+    const sayWrap = text.match(/^(\s*>\s*You\s+say,?\s*")([\s\S]*?)("\s*)$/i);
+    const doWrap = !sayWrap && text.match(/^(\s*>\s*You\s+)([\s\S]*?)(\.?\s*)$/i);
+    if (sayWrap) { prefix = sayWrap[1]; clean = sayWrap[2]; suffix = sayWrap[3]; }
+    else if (doWrap) { prefix = doWrap[1]; clean = doWrap[2]; suffix = doWrap[3]; }
+
+    let handled = false;
+
+    const proseM = clean.match(/^\s*\/prose\s+(on|off|status)\b\s*/i);
+    if (proseM) {
+      handled = true;
+      const arg = proseM[1].toLowerCase();
+      if (arg === "off") {
+        this.setConfigField(cfgCard, "ProseCraft", "OFF");
+        state.message = "🎭 ProseCraft: OFF (0 tokens)";
+      } else if (arg === "on") {
+        this.setConfigField(cfgCard, "ProseCraft", "ON");
+        state.message = "🎭 ProseCraft: ON";
+      } else {
+        const mood = cfg.autoMood === "auto" ? (state.pvMood || "auto") : cfg.autoMood;
+        const castLabel = (Array.isArray(state.pvActiveCastNames) && state.pvActiveCastNames.length)
+          ? state.pvActiveCastNames.join(", ")
+          : "none";
+        state.message = `🎭 ${cfg.enabled ? "ON" : "OFF"} | Style: ${cfg.proseStyle} | Mood: ${mood} | Reg: ${cfg.register} | Cast: ${castLabel}`;
+      }
+      clean = clean.slice(proseM[0].length);
+    }
+
+    const moodM = clean.match(/^\s*\/mood\s+(auto|action|banter|tense|quiet|horror|off)\b\s*/i);
+    if (moodM) {
+      handled = true;
+      const arg = moodM[1].toLowerCase();
+      const label = arg === "off" ? "OFF" : arg[0].toUpperCase() + arg.slice(1);
+      this.setConfigField(cfgCard, "Auto-Mood", label);
+      state.pvMood = arg === "auto" ? "none" : arg;
+      state.pvMoodHold = 0;
+      state.message = `🎭 Mood: ${label}`;
+      clean = clean.slice(moodM[0].length);
+    }
+
+    const styleM = clean.match(/^\s*\/style\s+(noir|minimalist|lyrical|historical|horror|modern|clinical|cozy|custom|off)\b\s*/i);
+    if (styleM) {
+      handled = true;
+      const arg = styleM[1].toLowerCase();
+      const label = arg === "off" ? "OFF" : arg[0].toUpperCase() + arg.slice(1);
+      this.setConfigField(cfgCard, "Prose Style", label);
+      state.message = `🎭 Prose Style: ${label}`;
+      clean = clean.slice(styleM[0].length);
+    }
+
+    const regM = clean.match(/^\s*\/register\s+(formal|casual|off)\b\s*/i);
+    if (regM) {
+      handled = true;
+      const arg = regM[1].toLowerCase();
+      const label = arg === "off" ? "OFF" : arg[0].toUpperCase() + arg.slice(1);
+      this.setConfigField(cfgCard, "Register", label);
+      state.message = `🎭 Register: ${label}`;
+      clean = clean.slice(regM[0].length);
+    }
+
+    if (!handled) return { text };
+    if (!clean.trim()) return { text: "", stop: true };
+    return { text: prefix + clean + suffix };
+  },
+
+  onContext(text) {
+    if (typeof text !== "string") text = "";
+    const cfgCard = this.getOrCreateConfig();
+    if (!cfgCard) return { text };
+    const cfg = this.parseConfig(cfgCard);
+    const castCard = this.getOrCreateCast(cfg.npcCast);
+
+    if (!cfg.enabled) return { text };
+
+    const hist = Array.isArray(history) ? history : [];
+    const isNewTurn = typeof state.pvLastHistLen !== "number" || hist.length > state.pvLastHistLen;
+    if (typeof state.pvLastHistLen !== "number" || hist.length !== state.pvLastHistLen) {
+      state.pvLastHistLen = hist.length;
+    }
+
+    const recentTurns = hist.slice(-cfg.recentTurns).map(h => (h && h.text) || "");
+    const recentJoined = this.stripInvisible(recentTurns.join(" ")).toLowerCase();
+
+    const proseBits = [];
+
+    // 1. Style / Rhythm / Diction
+    if (cfg.proseStyle !== "off" && cfg.proseStyle !== "custom" && PV_PRESETS[cfg.proseStyle]) {
+      proseBits.push(PV_PRESETS[cfg.proseStyle]);
+    } else {
+      if (cfg.rhythm !== "off" && PV_RHYTHMS[cfg.rhythm]) proseBits.push(`Rhythm: ${PV_RHYTHMS[cfg.rhythm]}`);
+      if (cfg.dictions.length) proseBits.push(`Diction: ${cfg.dictions.map(d => PV_DICTIONS[d]).join(", ")}`);
+    }
+
+    // 2. Auto-Mood (with 2-turn hold & retry safety)
+    let activeMood = "none";
+    if (cfg.autoMood === "auto") {
+      const detected = this.detectMood(recentTurns.slice(-2).join(" "));
+      if (!state.pvMood) state.pvMood = "none";
+      if (typeof state.pvMoodHold !== "number") state.pvMoodHold = 0;
+
+      if (isNewTurn) {
+        if (state.pvMoodHold > 0) state.pvMoodHold--;
+        if (detected !== "none" && detected !== state.pvMood && state.pvMoodHold === 0) {
+          state.pvMood = detected;
+          state.pvMoodHold = 2;
+        }
+      }
+      activeMood = state.pvMood;
+    } else if (cfg.autoMood !== "off") {
+      activeMood = cfg.autoMood;
+    }
+    if (activeMood !== "none" && PV_MOODS[activeMood]) proseBits.push(PV_MOODS[activeMood]);
+
+    // 3. Global Dialogue Behavior
+    const dialBits = [];
+    if (cfg.terseSpeech) dialBits.push("1-2 clipped sentences max per NPC");
+    if (cfg.subtext) dialBits.push("veiled subtext, never state feelings directly");
+    if (cfg.blunt) dialBits.push("blunt unvarnished candor");
+    if (cfg.cryptic) dialBits.push("cryptic deflection, answer questions with questions");
+    if (cfg.witty) dialBits.push("dry wit and sharp banter");
+    if (cfg.interruptions) dialBits.push("cut-offs and unfinished phrases");
+    if (dialBits.length) proseBits.push(`Dialogue: ${dialBits.join("; ")}`);
+
+    // 4. Slip-Triggered Zero-Token Alerts
+    const decAlert = (key) => {
+      const val = state[key] || 0;
+      if (val > 0 && isNewTurn) state[key] = val - 1;
+      return val > 0;
+    };
+
+    if (decAlert("pvBalanceAlert")) {
+      if (cfg.balance === "dialogue") proseBits.push("Balance: break up narration with spoken dialogue");
+      else if (cfg.balance === "narration") proseBits.push("Balance: deepen scene narration between sparse lines");
+      else if (cfg.balance === "balanced") proseBits.push("Balance: weave spoken dialogue evenly with physical beats");
+      else if (cfg.balance === "terse") proseBits.push("Balance: keep NPC speeches brief (under 2 sentences)");
+    }
+    if (decAlert("pvShowAlert")) {
+      proseBits.push("STRICT: convey emotion via breath, posture, and silence—never label feelings");
+    }
+    if (decAlert("pvModernAlert")) {
+      proseBits.push("STRICT: remove modern slang/idioms from dialogue");
+    }
+    if (decAlert("pvPovAlert") && cfg.pov !== "off") {
+      proseBits.push(`STRICT POV: stay in ${cfg.pov} person`);
+    }
+    if (decAlert("pvTenseAlert") && cfg.tense !== "off") {
+      proseBits.push(`STRICT TENSE: keep narration in ${cfg.tense} tense`);
+    }
+
+    // 5. Active NPC Voice Cast
+    const castLines = [];
+    state.pvActiveCastNames = [];
+    state.pvCastGuards = [];
+
+    if (cfg.npcCast && castCard) {
+      const activeCast = this.parseCast(castCard, recentJoined).slice(0, cfg.maxCast);
+      for (const c of activeCast) {
+        state.pvActiveCastNames.push(c.name);
+        state.pvCastGuards.push({ name: c.name, allNames: c.allNames, forbid: c.forbid, regOverride: c.regOverride });
+        let desc = `${c.name} (${c.tags})`;
+        const fKey = `pvForbid_${c.name.toLowerCase()}`;
+        if (state[fKey] && state[fKey].turns > 0) {
+          desc += ` [NO "${state[fKey].word}"]`;
+          if (isNewTurn) state[fKey].turns--;
+        }
+        castLines.push(desc);
+      }
+    }
+
+    const outBlocks = [];
+    if (proseBits.length) outBlocks.push(`[PROSE: ${proseBits.join(" | ")}]`);
+    if (castLines.length) outBlocks.push(`[VOICES: ${castLines.join(" | ")}]`);
+
+    if (outBlocks.length) {
+      text = text.trimEnd() + "\n" + outBlocks.join("\n");
+    }
+    return { text };
+  },
+
+  onOutput(text) {
+    if (typeof text !== "string") return { text: "" };
+    const cfgCard = this.getOrCreateConfig();
+    if (!cfgCard) return { text };
+    const cfg = this.parseConfig(cfgCard);
+    if (!cfg.enabled) return { text };
+
+    const castGuards = Array.isArray(state.pvCastGuards) ? state.pvCastGuards : [];
+
+    // 1. Register / Contraction Engine (0 tokens)
+    if (cfg.register !== "off" || castGuards.some(c => c.regOverride)) {
+      text = this.applyRegister(text, cfg.register, cfg.registerScope, castGuards);
+    }
+
+    const cleanOut = this.stripInvisible(text);
+    const narrationOnly = this.stripQuotes(cleanOut);
+    const quotesOnly = (cleanOut.match(/["“][^"”\n]+["”]/g) || []).join(" ");
+
+    // 2. Dialogue Balance Check
+    if (cfg.balance !== "off") {
+      const totalLen = Math.max(1, cleanOut.trim().length);
+      const qLen = quotesOnly.length;
+      const ratio = qLen / totalLen;
+
+      const hist = Array.isArray(history) ? history : [];
+      const prevAi = [...hist].reverse().find(h => h && !["do", "say"].includes(h.type) && h.text);
+      const prevRatio = prevAi ? ((prevAi.text.match(/["“][^"”\n]+["”]/g) || []).join(" ").length / Math.max(1, prevAi.text.length)) : ratio;
+      const avgRatio = (ratio + prevRatio) / 2;
+
+      if (cfg.balance === "dialogue" && avgRatio < 0.18) state.pvBalanceAlert = 1;
+      else if (cfg.balance === "narration" && avgRatio > 0.48) state.pvBalanceAlert = 1;
+      else if (cfg.balance === "balanced" && (avgRatio < 0.12 || avgRatio > 0.65)) state.pvBalanceAlert = 1;
+      else if (cfg.balance === "terse") {
+        const longQuote = (cleanOut.match(/["“][^"”\n]+["”]/g) || []).some(q => q.split(/\s+/).length > 42);
+        if (longQuote) state.pvBalanceAlert = 1;
+      }
+    }
+
+    // 3. Show, Don't Tell Check (narration only)
+    if (cfg.showDontTell) {
+      if (/\b(a (?:wave|surge|rush|pang|flicker|hint|sense) of \w+ (?:washed|flashed|crossed|settled)|you could tell (?:he|she|they)|eyes betrayed|tension was palpable|heart (?:swelled|sank) with)\b/i.test(narrationOnly)) {
+        state.pvShowAlert = 1;
+      }
+    }
+
+    // 4. Modernisms Check (dialogue only)
+    if (cfg.noModernisms && quotesOnly) {
+      if (/\b(yeah|yep|nope|okay|ok|gonna|wanna|gotta|kinda|sorta|dude|bro|guys|awesome|literally|basically|totally|weird|stuff|boundaries|toxic|trauma)\b/i.test(quotesOnly)) {
+        state.pvModernAlert = 1;
+      }
+    }
+
+    // 5. POV Lock (narration only, >= 2 slips)
+    if (cfg.pov !== "off") {
+      const iHits = (narrationOnly.match(/\b(I|I'm|I've|I'll|I'd|my|mine|myself)\b/g) || []).length;
+      const youHits = (narrationOnly.match(/\b(you|your|yours|yourself)\b/gi) || []).length;
+      if (cfg.pov === "2nd" && iHits >= 2) state.pvPovAlert = 2;
+      else if (cfg.pov === "1st" && youHits >= 2) state.pvPovAlert = 2;
+      else if (cfg.pov === "3rd" && (iHits >= 2 || youHits >= 2)) state.pvPovAlert = 2;
+    }
+
+    // 6. Tense Lock (narration only, frequency comparison)
+    if (cfg.tense !== "off") {
+      const pastHits = (narrationOnly.match(/\b(walked|looked|turned|stepped|spoke|asked|whispered|muttered|nodded|stood|sat|reached|pulled|pushed|frowned|smiled|exhaled|inhaled|stared|watched)\b/gi) || []).length;
+      const presHits = (narrationOnly.match(/\b(walks|looks|turns|steps|speaks|asks|whispers|mutters|nods|stands|sits|reaches|pulls|pushes|frowns|smiles|exhales|inhales|stares|watches)\b/gi) || []).length;
+      if (cfg.tense === "present" && pastHits >= 3 && pastHits > presHits) state.pvTenseAlert = 2;
+      else if (cfg.tense === "past" && presHits >= 3 && presHits > pastHits) state.pvTenseAlert = 2;
+    }
+
+    // 7. Per-NPC FORBID Guard (dialogue only)
+    if (quotesOnly && castGuards.length) {
+      for (const c of castGuards) {
+        if (!c.forbid || !c.forbid.length) continue;
+        const hitWord = c.forbid.find(w => new RegExp(`\\b${this.escapeRx(w)}\\b`, "i").test(quotesOnly));
+        if (hitWord) {
+          state[`pvForbid_${c.name.toLowerCase()}`] = { word: hitWord, turns: 2 };
+        }
+      }
+    }
+
+    return { text };
+  }
+};
