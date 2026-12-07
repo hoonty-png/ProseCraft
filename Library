@@ -33,12 +33,12 @@ Max Active Cast: 2
 Recent Turns: 3`;
 
 const PV_CONFIG_GUIDE = `=== COMMANDS (Type in Play Bar) ===
-• /prose status — Pops up active style, mood, register, and cast without spending a turn.
-• /prose on | off — Instant master pause/resume (0 tokens when OFF).
+• /prose status — Shows active style, mood, register, and cast as a short status reply.
+• /prose on | off — Pauses or resumes ProseCraft.
 • /mood auto | action | banter | tense | quiet | horror | off — Switches or locks scene mood.
 • /style <preset> | custom | off — Sets Prose Style (Noir, Minimalist, Lyrical, Historical, Horror, Modern, Clinical, Cozy).
 • /register formal | casual | off — Sets contraction enforcement.
-(Tip: Commands work alone or right before an action, e.g. "/mood tense I shut the door.")
+(Commands work by themselves. Each standalone command uses one tiny utility generation; its reply is replaced with the command result.)
 
 === GLOBAL PROSE & RHYTHM ===
 • Prose Style (OFF / Preset / Custom):
@@ -81,10 +81,10 @@ const PV_CONFIG_GUIDE = `=== COMMANDS (Type in Play Bar) ===
 • Recent Turns (Number): How many turns back to check if an NPC is in the scene.`;
 
 const DEFAULT_PV_CAST = `=== VOICE CAST ===
-(Examples:
-Elena (Captain) | Formal, Blunt, Terse | FORBID: sorry, okay
-Jax | Casual, Witty, Interruptions
-Ilan | IF: Hostility >= 70 | Heavy, Cryptic, Terse | FORBID: sorry)`;
+# EXAMPLES ONLY — remove the leading # to activate an entry
+# Elena (Captain) | Formal, Blunt, Terse | FORBID: sorry, okay
+# Jax | Casual, Witty, Interruptions
+# Ilan | IF: Hostility >= 70 | Heavy, Cryptic, Terse | FORBID: sorry`;
 
 const PV_CAST_GUIDE = `=== HOW TO WRITE VOICE CAST LINES (0 TOKENS WHEN IDLE) ===
 • Format (under === VOICE CAST === in Entry):
@@ -279,9 +279,16 @@ const ProseCraft = {
     const results = [];
     const seen = new Set();
 
+    let insideExamples = false;
     for (const rawLine of castCard.entry.split("\n")) {
       const line = rawLine.trim();
-      if (!line || line.startsWith("===") || line.startsWith("(") || /^(?:Elena|Jax|Ilan)\b.*(?:FORBID|Interruptions|Cryptic)/i.test(line)) continue;
+      if (!line || line.startsWith("===") || line.startsWith("#")) continue;
+      // Ignore the old built-in example block found in existing Voice Cast cards.
+      if (/^\(examples?:/i.test(line)) { insideExamples = true; continue; }
+      if (insideExamples) {
+        if (line.endsWith(")")) insideExamples = false;
+        continue;
+      }
       const parts = line.split("|").map(s => s.trim()).filter(Boolean);
       if (parts.length < 2) continue;
 
@@ -353,7 +360,7 @@ const ProseCraft = {
       "weren['’]t": "were not", "haven['’]t": "have not", "hasn['’]t": "has not",
       "hadn['’]t": "had not", "couldn['’]t": "could not", "wouldn['’]t": "would not",
       "shouldn['’]t": "should not", "mustn['’]t": "must not", "needn['’]t": "need not",
-      "mightn['’]t": "might not", "daren['’]t": "dare not", "ain['’]t": "am not",
+      "mightn['’]t": "might not", "daren['’]t": "dare not",
       "let['’]s": "let us", "i['’]m": "I am"
     };
     for (const [rxStr, rep] of Object.entries(map)) {
@@ -364,9 +371,7 @@ const ProseCraft = {
     out = out
       .replace(/\b(you|we|they)['’]re\b/gi, (_, p) => `${p} are`)
       .replace(/\b(I|you|we|they|could|would|should|might|must)['’]ve\b/gi, (_, p) => `${p} have`)
-      .replace(/\b(I|you|he|she|it|we|they|that|there|who|what)['’]ll\b/gi, (_, p) => `${p} will`)
-      .replace(/\b(I|you|he|she|it|we|they|that|there|who)['’]d\b/gi, (_, p) => `${p} would`)
-      .replace(/\b(he|she|it|that|there|here|what|who|where|when|why|how)['’]s\b/gi, (_, p) => `${p} is`);
+      .replace(/\b(I|you|he|she|it|we|they|that|there|who|what)['’]ll\b/gi, (_, p) => `${p} will`);
     return out;
   },
 
@@ -420,6 +425,8 @@ const ProseCraft = {
   // --- HOOKS ---
   onInput(text) {
     if (typeof text !== "string") text = "";
+    state.pvCommandPending = false;
+    state.pvCommandResult = "";
     const cfgCard = this.getOrCreateConfig();
     if (!cfgCard) return { text };
     const cfg = this.parseConfig(cfgCard);
@@ -439,16 +446,16 @@ const ProseCraft = {
       const arg = proseM[1].toLowerCase();
       if (arg === "off") {
         this.setConfigField(cfgCard, "ProseCraft", "OFF");
-        state.message = "🎭 ProseCraft: OFF (0 tokens)";
+        state.pvCommandResult = "🎭 ProseCraft: OFF";
       } else if (arg === "on") {
         this.setConfigField(cfgCard, "ProseCraft", "ON");
-        state.message = "🎭 ProseCraft: ON";
+        state.pvCommandResult = "🎭 ProseCraft: ON";
       } else {
         const mood = cfg.autoMood === "auto" ? (state.pvMood || "auto") : cfg.autoMood;
         const castLabel = (Array.isArray(state.pvActiveCastNames) && state.pvActiveCastNames.length)
           ? state.pvActiveCastNames.join(", ")
           : "none";
-        state.message = `🎭 ${cfg.enabled ? "ON" : "OFF"} | Style: ${cfg.proseStyle} | Mood: ${mood} | Reg: ${cfg.register} | Cast: ${castLabel}`;
+        state.pvCommandResult = `🎭 ProseCraft | ${cfg.enabled ? "ON" : "OFF"} | Style: ${cfg.proseStyle} | Mood: ${mood} | Reg: ${cfg.register} | Cast: ${castLabel}`;
       }
       clean = clean.slice(proseM[0].length);
     }
@@ -461,7 +468,7 @@ const ProseCraft = {
       this.setConfigField(cfgCard, "Auto-Mood", label);
       state.pvMood = arg === "auto" ? "none" : arg;
       state.pvMoodHold = 0;
-      state.message = `🎭 Mood: ${label}`;
+      state.pvCommandResult = `🎭 ProseCraft | Mood: ${label}`;
       clean = clean.slice(moodM[0].length);
     }
 
@@ -471,7 +478,7 @@ const ProseCraft = {
       const arg = styleM[1].toLowerCase();
       const label = arg === "off" ? "OFF" : arg[0].toUpperCase() + arg.slice(1);
       this.setConfigField(cfgCard, "Prose Style", label);
-      state.message = `🎭 Prose Style: ${label}`;
+      state.pvCommandResult = `🎭 ProseCraft | Prose Style: ${label}`;
       clean = clean.slice(styleM[0].length);
     }
 
@@ -481,17 +488,27 @@ const ProseCraft = {
       const arg = regM[1].toLowerCase();
       const label = arg === "off" ? "OFF" : arg[0].toUpperCase() + arg.slice(1);
       this.setConfigField(cfgCard, "Register", label);
-      state.message = `🎭 Register: ${label}`;
+      state.pvCommandResult = `🎭 ProseCraft | Register: ${label}`;
       clean = clean.slice(regM[0].length);
     }
 
     if (!handled) return { text };
-    if (!clean.trim()) return { text: "", stop: true };
+    if (!clean.trim()) {
+      // Empty Input text and stop:true produce platform errors.
+      // Use a tiny utility context, then replace the AI reply in onOutput.
+      state.pvCommandPending = true;
+      return { text: " " };
+    }
     return { text: prefix + clean + suffix };
   },
 
   onContext(text) {
     if (typeof text !== "string") text = "";
+    if (state.pvCommandPending) return { text: "Output exactly: OK" };
+
+    // Keep standalone command replies out of later story context.
+    text = text.replace(/^.*🎭 ProseCraft.*(?:\r?\n|$)/gm, "");
+
     const cfgCard = this.getOrCreateConfig();
     if (!cfgCard) return { text };
     const cfg = this.parseConfig(cfgCard);
@@ -499,7 +516,9 @@ const ProseCraft = {
 
     if (!cfg.enabled) return { text };
 
-    const hist = Array.isArray(history) ? history : [];
+    const hist = Array.isArray(history)
+      ? history.filter(h => h && typeof h.text === "string" && this.stripInvisible(h.text).trim() && !h.text.includes("🎭 ProseCraft"))
+      : [];
     const isNewTurn = typeof state.pvLastHistLen !== "number" || hist.length > state.pvLastHistLen;
     if (typeof state.pvLastHistLen !== "number" || hist.length !== state.pvLastHistLen) {
       state.pvLastHistLen = hist.length;
@@ -526,8 +545,9 @@ const ProseCraft = {
       if (typeof state.pvMoodHold !== "number") state.pvMoodHold = 0;
 
       if (isNewTurn) {
-        if (state.pvMoodHold > 0) state.pvMoodHold--;
-        if (detected !== "none" && detected !== state.pvMood && state.pvMoodHold === 0) {
+        if (state.pvMoodHold > 0) {
+          state.pvMoodHold--;
+        } else if (detected !== "none" && detected !== state.pvMood) {
           state.pvMood = detected;
           state.pvMoodHold = 2;
         }
@@ -605,6 +625,12 @@ const ProseCraft = {
   },
 
   onOutput(text) {
+    if (state.pvCommandPending) {
+      const result = state.pvCommandResult || "🎭 ProseCraft command processed.";
+      state.pvCommandPending = false;
+      state.pvCommandResult = "";
+      return { text: result };
+    }
     if (typeof text !== "string") return { text: "" };
     const cfgCard = this.getOrCreateConfig();
     if (!cfgCard) return { text };
@@ -628,8 +654,10 @@ const ProseCraft = {
       const qLen = quotesOnly.length;
       const ratio = qLen / totalLen;
 
-      const hist = Array.isArray(history) ? history : [];
-      const prevAi = [...hist].reverse().find(h => h && !["do", "say"].includes(h.type) && h.text);
+      const hist = Array.isArray(history)
+        ? history.filter(h => h && h.type === "continue" && h.text && !h.text.includes("🎭 ProseCraft"))
+        : [];
+      const prevAi = [...hist].reverse().find(h => h && h.text);
       const prevRatio = prevAi ? ((prevAi.text.match(/["“][^"”\n]+["”]/g) || []).join(" ").length / Math.max(1, prevAi.text.length)) : ratio;
       const avgRatio = (ratio + prevRatio) / 2;
 
